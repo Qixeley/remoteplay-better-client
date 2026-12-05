@@ -1,1 +1,144 @@
-PLACEHOLDER
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>RemotePlay Better — Mirror your Android phone</title>
+<style>
+  :root {
+    --bg: #0a0b0e;
+    --surface: #14161c;
+    --surface2: #1c1f27;
+    --border: #2a2e38;
+    --text: #e8eaed;
+    --muted: #8b93a1;
+    --accent: #4f9cff;
+    --accent-hover: #3d8bef;
+    --danger: #ff5c5c;
+    --success: #3ddc97;
+    --warning: #ffb020;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; overflow: hidden; }
+  #app { height: 100%; display: flex; flex-direction: column; }
+  #pair-screen { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .pair-card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 40px 32px; max-width: 420px; width: 100%; text-align: center; box-shadow: 0 20px 60px rgba(0,0,0,0.4); }
+  .logo { font-size: 28px; font-weight: 700; margin-bottom: 8px; letter-spacing: -0.5px; }
+  .logo span { color: var(--accent); }
+  .subtitle { color: var(--muted); margin-bottom: 32px; font-size: 15px; }
+  .code-input { width: 100%; font-size: 32px; font-weight: 700; letter-spacing: 8px; text-align: center; background: var(--surface2); border: 2px solid var(--border); border-radius: 14px; padding: 16px; color: var(--text); outline: none; transition: border 0.15s; }
+  .code-input:focus { border-color: var(--accent); }
+  .btn { width: 100%; margin-top: 16px; padding: 14px; border-radius: 12px; border: none; background: var(--accent); color: white; font-size: 16px; font-weight: 600; cursor: pointer; transition: background 0.15s; }
+  .btn:hover { background: var(--accent-hover); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .status { margin-top: 16px; font-size: 14px; color: var(--muted); min-height: 20px; }
+  .status.error { color: var(--danger); }
+  .status.ok { color: var(--success); }
+  #session-screen { display: none; flex: 1; position: relative; background: #000; }
+  #session-screen.active { display: block; }
+  #video-wrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  #remote-video { max-width: 100%; max-height: 100%; background: #000; cursor: crosshair; touch-action: none; }
+  #toolbar { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(20,22,28,0.92); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 16px; padding: 8px 12px; display: flex; gap: 6px; z-index: 10; transition: opacity 0.25s, transform 0.25s; opacity: 1; }
+  #toolbar.hidden { opacity: 0; pointer-events: none; transform: translateX(-50%) translateY(10px); }
+  .tb-btn { width: 42px; height: 42px; border-radius: 10px; border: none; background: transparent; color: var(--text); font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .tb-btn:hover { background: var(--surface2); }
+  .tb-btn.active { background: var(--accent); color: white; }
+  #stats { position: absolute; top: 12px; right: 12px; background: rgba(0,0,0,0.65); backdrop-filter: blur(8px); border-radius: 10px; padding: 8px 12px; font-size: 12px; font-family: ui-monospace, monospace; color: #ccc; z-index: 10; pointer-events: none; white-space: pre; }
+  #toast { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,0.8); color: white; padding: 12px 20px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity 0.2s; pointer-events: none; z-index: 20; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="pair-screen">
+    <div class="pair-card">
+      <div class="logo">Remote<span>Play</span> Better</div>
+      <div class="subtitle">Mirror & control your Android phone<br>Enter the 6-digit code from the app</div>
+      <input id="code" class="code-input" maxlength="6" placeholder="000000" inputmode="numeric" autocomplete="off">
+      <button id="connect-btn" class="btn">Connect</button>
+      <div id="status" class="status"></div>
+    </div>
+  </div>
+  <div id="session-screen">
+    <div id="video-wrap">
+      <video id="remote-video" autoplay playsinline muted></video>
+    </div>
+    <div id="stats">Connecting…</div>
+    <div id="toolbar">
+      <button class="tb-btn" id="btn-back" title="Back">←</button>
+      <button class="tb-btn" id="btn-home" title="Home">⌂</button>
+      <button class="tb-btn" id="btn-mute" title="Mute">🔊</button>
+      <button class="tb-btn" id="btn-blackout" title="Blackout">🌙</button>
+      <button class="tb-btn" id="btn-quality" title="Quality">⚙</button>
+      <button class="tb-btn" id="btn-disconnect" title="Disconnect">✕</button>
+    </div>
+    <div id="toast"></div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const codeInput = $('code');
+const connectBtn = $('connect-btn');
+const statusEl = $('status');
+const pairScreen = $('pair-screen');
+const sessionScreen = $('session-screen');
+const video = $('remote-video');
+const statsEl = $('stats');
+const toolbar = $('toolbar');
+const toastEl = $('toast');
+let pc = null, inputChannel = null, inputFast = null, signaling = null, pairInterval = null;
+let bid = localStorage.getItem('rplay-bid') || Array.from(crypto.getRandomValues(new Uint8Array(8))).map(b => b.toString(16).padStart(2,'0')).join('');
+localStorage.setItem('rplay-bid', bid);
+let ua = navigator.userAgent.includes('Chrome') ? 'Chrome' : (navigator.userAgent.includes('Firefox') ? 'Firefox' : 'Browser');
+let currentCode = '', muted = true, blackout = false, qualityPreset = 'balanced', hideTimer = null, lastStats = {};
+function setStatus(msg, type = '') { statusEl.textContent = msg; statusEl.className = 'status ' + type; }
+function showToast(msg) { toastEl.textContent = msg; toastEl.classList.add('show'); setTimeout(() => toastEl.classList.remove('show'), 1800); }
+function showToolbar() { toolbar.classList.remove('hidden'); clearTimeout(hideTimer); hideTimer = setTimeout(() => toolbar.classList.add('hidden'), 2500); }
+class NtfySignaling {
+  constructor(code, onMessage) { this.code = code; this.topic = 'rplay-' + code; this.onMessage = onMessage; this.seen = new Set(); this.since = Math.floor(Date.now() / 1000); this.ws = null; this.es = null; this.pollTimer = null; this.stopped = false; }
+  start() { this.tryWs(); }
+  stop() { this.stopped = true; if (this.ws) this.ws.close(); if (this.es) this.es.close(); clearInterval(this.pollTimer); }
+  tryWs() { const url = `wss://ntfy.sh/${this.topic}/ws?since=${this.since}`; this.ws = new WebSocket(url); let opened = false; const t = setTimeout(() => { if (!opened) this.fallback(); }, 4000); this.ws.onopen = () => { opened = true; clearTimeout(t); }; this.ws.onmessage = e => this.handleFrame(e.data); this.ws.onerror = this.ws.onclose = () => { if (!opened) this.fallback(); }; }
+  fallback() { if (this.stopped) return; try { this.es = new EventSource(`https://ntfy.sh/${this.topic}/sse?since=${this.since}`); this.es.onmessage = e => this.handleFrame(e.data); this.es.onerror = () => this.startPoll(); } catch { this.startPoll(); } }
+  startPoll() { if (this.stopped) return; const poll = async () => { if (this.stopped) return; try { const r = await fetch(`https://ntfy.sh/${this.topic}/json?poll=1&since=${this.since}`); const text = await r.text(); text.split('\n').filter(Boolean).forEach(line => this.handleFrame(line)); } catch {} }; poll(); this.pollTimer = setInterval(poll, 1000); }
+  handleFrame(raw) { try { const frame = JSON.parse(raw); if (frame.event !== 'message') return; const id = frame.id; if (this.seen.has(id)) return; this.seen.add(id); this.since = id; const msg = JSON.parse(frame.message); if (msg.from === 'web') return; this.onMessage(msg); } catch {} }
+  async publish(obj) { const body = JSON.stringify(obj); try { await fetch(`https://ntfy.sh/${this.topic}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body }); } catch (e) { console.warn('publish failed', e); } }
+}
+function createPeer() {
+  const iceServers = [{ urls: 'stun:stun.l.google.com:19302' }];
+  pc = new RTCPeerConnection({ iceServers });
+  pc.onicecandidate = e => { if (e.candidate && signaling) signaling.publish({ from: 'web', type: 'ice', candidate: { candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex } }); };
+  pc.ontrack = e => { video.srcObject = e.streams[0]; video.play().catch(() => {}); setTimeout(() => { try { video.play(); } catch {} }, 300); };
+  pc.ondatachannel = e => { const ch = e.channel; if (ch.label === 'input') inputChannel = ch; if (ch.label === 'input-fast') inputFast = ch; ch.onopen = () => { if (ch === inputChannel) { send({ t: 'quality', preset: qualityPreset, fps: 60, bitrate: 8000000, width: 1080 }); showToast('Connected'); } }; ch.onmessage = ev => { try { const m = JSON.parse(ev.data); if (m.t === 'hello') statsEl.textContent = `${m.w}×${m.h}  rot:${m.rot||0}`; if (m.t === 'stats') { lastStats = m; updateStats(); } } catch {} }; };
+  pc.onconnectionstatechange = () => { if (pc.connectionState === 'connected') setStatus('Connected', 'ok'); if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') setStatus('Connection lost', 'error'); };
+}
+function send(obj, fast = false) { const ch = (fast && inputFast && inputFast.readyState === 'open') ? inputFast : inputChannel; if (ch && ch.readyState === 'open') ch.send(JSON.stringify(obj)); }
+function updateStats() { const s = lastStats; statsEl.textContent = [s.fps ? `${s.fps} fps` : '', s.bitrate ? `${(s.bitrate/1e6).toFixed(1)} Mbps` : '', s.tempC ? `${s.tempC}°C` : '', s.battery != null ? `${s.battery}%` : '', s.w && s.h ? `${s.w}×${s.h}` : ''].filter(Boolean).join('  '); }
+async function startPair(code) { currentCode = code; setStatus('Pairing…'); signaling = new NtfySignaling(code, onSignal); signaling.start(); const pairMsg = { from: 'web', type: 'pair', role: 'web', bid, ua: ua + ' on ' + (navigator.platform || 'Web') }; await signaling.publish(pairMsg); pairInterval = setInterval(() => signaling.publish(pairMsg), 4000); createPeer(); }
+function onSignal(msg) { if (msg.type === 'pending') { setStatus('Waiting for approval on phone…', 'ok'); clearInterval(pairInterval); } if (msg.type === 'denied') { setStatus('Denied by phone', 'error'); cleanup(); } if (msg.type === 'offer') { clearInterval(pairInterval); handleOffer(msg); } if (msg.type === 'ice' && pc) pc.addIceCandidate(msg.candidate).catch(() => {}); if (msg.type === 'bye') { setStatus('Phone disconnected', 'error'); cleanup(); } }
+async function handleOffer(msg) { try { await pc.setRemoteDescription({ type: 'offer', sdp: msg.sdp }); const answer = await pc.createAnswer(); await pc.setLocalDescription(answer); await signaling.publish({ from: 'web', type: 'answer', sdp: answer.sdp }); setStatus('Connecting…'); pairScreen.style.display = 'none'; sessionScreen.classList.add('active'); showToolbar(); } catch (e) { setStatus('Offer failed: ' + e.message, 'error'); } }
+function cleanup() { clearInterval(pairInterval); if (signaling) signaling.stop(); if (pc) pc.close(); pc = null; inputChannel = null; inputFast = null; video.srcObject = null; sessionScreen.classList.remove('active'); pairScreen.style.display = ''; }
+function norm(x, y) { const rect = video.getBoundingClientRect(); const nx = (x - rect.left) / rect.width; const ny = (y - rect.top) / rect.height; return [Math.max(0, Math.min(1, nx)), Math.max(0, Math.min(1, ny))]; }
+let pointerId = 0;
+video.addEventListener('pointerdown', e => { e.preventDefault(); const [x,y] = norm(e.clientX, e.clientY); send({ t: 'touch', a: 'down', x, y, id: pointerId }); video.setPointerCapture(e.pointerId); showToolbar(); });
+video.addEventListener('pointermove', e => { if (e.buttons === 0) return; const [x,y] = norm(e.clientX, e.clientY); send({ t: 'touch', a: 'move', x, y, id: pointerId }, true); });
+video.addEventListener('pointerup', e => { const [x,y] = norm(e.clientX, e.clientY); send({ t: 'touch', a: 'up', x, y, id: pointerId }); pointerId = (pointerId + 1) % 50; });
+video.addEventListener('contextmenu', e => { e.preventDefault(); send({ t: 'key', a: 'down', code: 'BrowserBack' }); send({ t: 'key', a: 'up', code: 'BrowserBack' }); });
+document.addEventListener('keydown', e => { if (document.activeElement === codeInput) return; send({ t: 'key', a: 'down', code: e.code, key: e.key }); });
+document.addEventListener('keyup', e => { if (document.activeElement === codeInput) return; send({ t: 'key', a: 'up', code: e.code, key: e.key }); });
+setInterval(() => { const pads = navigator.getGamepads(); for (const pad of pads) { if (!pad) continue; const buttons = pad.buttons.map(b => b.pressed ? 1 : 0); const axes = pad.axes.slice(0, 4); send({ t: 'pad', buttons, axes }, true); } }, 16);
+$('btn-back').onclick = () => { send({ t: 'key', a: 'down', code: 'BrowserBack' }); send({ t: 'key', a: 'up', code: 'BrowserBack' }); showToolbar(); };
+$('btn-home').onclick = () => { send({ t: 'key', a: 'down', code: 'BrowserHome' }); send({ t: 'key', a: 'up', code: 'BrowserHome' }); showToolbar(); };
+$('btn-mute').onclick = () => { muted = !muted; video.muted = muted; $('btn-mute').textContent = muted ? '🔇' : '🔊'; send({ t: 'audio', on: !muted }); showToolbar(); };
+$('btn-blackout').onclick = () => { blackout = !blackout; $('btn-blackout').classList.toggle('active', blackout); send({ t: 'blackout', on: blackout }); showToolbar(); };
+$('btn-quality').onclick = () => { const presets = ['performance', 'balanced', 'quality', 'gaming']; qualityPreset = presets[(presets.indexOf(qualityPreset) + 1) % presets.length]; send({ t: 'quality', preset: qualityPreset, fps: 60, bitrate: qualityPreset === 'gaming' ? 12000000 : 8000000, width: 1080 }); showToast('Quality: ' + qualityPreset); showToolbar(); };
+$('btn-disconnect').onclick = () => { if (signaling) signaling.publish({ from: 'web', type: 'bye' }); cleanup(); setStatus(''); };
+sessionScreen.addEventListener('mousemove', showToolbar);
+sessionScreen.addEventListener('touchstart', showToolbar);
+connectBtn.onclick = () => { const code = codeInput.value.replace(/\D/g, '').slice(0, 6); if (code.length !== 6) { setStatus('Enter a 6-digit code', 'error'); return; } connectBtn.disabled = true; startPair(code).finally(() => connectBtn.disabled = false); };
+codeInput.addEventListener('keydown', e => { if (e.key === 'Enter') connectBtn.click(); });
+const params = new URLSearchParams(location.search);
+if (params.has('code')) { codeInput.value = params.get('code'); setTimeout(() => connectBtn.click(), 300); }
+</script>
+</body>
+</html>
